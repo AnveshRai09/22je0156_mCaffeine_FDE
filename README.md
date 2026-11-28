@@ -8,7 +8,7 @@ history, PDFs kept in object storage, and automatic reading of digital PO PDFs.
 
 ## Live app and test logins
 
-**URL:** `__LIVE_URL__` · **Health:** `__LIVE_URL__/health` · API docs: `__LIVE_URL__/docs`
+**URL:** https://two2je0156-mcaffeine-fde.onrender.com · **Health:** https://two2je0156-mcaffeine-fde.onrender.com/health · API docs: https://two2je0156-mcaffeine-fde.onrender.com/docs
 
 | Username | Password | Role | Why it exists |
 |---|---|---|---|
@@ -44,6 +44,7 @@ pip install -r requirements.txt
 cp .env.example .env        # fill in DATABASE_URL, SUPABASE_*, SESSION_SECRET, SEED_PASSWORD
 uvicorn app.main:app --reload   # tables + the 4 test users are created on startup
 pytest -q                       # 16 tests: checks, parser on samples, every permission rule
+bash tests/live_check.sh <URL> <SEED_PASSWORD>   # 26 curl checks of every rule against a running app
 ```
 For a quick local run without Postgres, `DATABASE_URL=sqlite:///local.db` works (uploads need Supabase).
 
