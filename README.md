@@ -133,7 +133,7 @@ in the UI is only for convenience. The rules are tested by calling the API direc
 - **pdfplumber** for the text layer, with a regex parser for label variants (`PO Number`, `P.O. #`, `Order No.`, `Purchase Order No.`) and wrapped descriptions.
 - **Supabase Storage**, private bucket over REST (`httpx`). PDFs open through 10-minute signed URLs issued after the same visibility check as the PO.
 - **Docker on Render** (free), with `/health` as Render's health-check path. Secrets only in Render env vars; `.env.example` holds the names.
-- **No starter template.** Built with Claude; the full transcript is in `/ai-session/`.
+- **No starter template.** Built in one Claude session: share link https://claude.ai/share/49fbb158-42b7-4073-90ad-53bc8b7016ec, export in `/ai-session/`.
 
 ## 8. Known limitations and next steps
 
