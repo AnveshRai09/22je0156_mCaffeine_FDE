@@ -12,10 +12,10 @@ history, PDFs kept in object storage, and automatic reading of digital PO PDFs.
 
 | Username | Password | Role | Why it exists |
 |---|---|---|---|
-| `creator1` | `__SEED_PASSWORD__` | Creator | Raises POs |
-| `creator2` | `__SEED_PASSWORD__` | Creator | Can't see creator1's POs |
-| `approver1` | `__SEED_PASSWORD__` | Approver | Decides POs |
-| `lead1` | `__SEED_PASSWORD__` | Creator + Approver | Can't approve own POs |
+| `creator1` | `PepTest@2026` | Creator | Raises POs |
+| `creator2` | `PepTest@2026` | Creator | Can't see creator1's POs |
+| `approver1` | `PepTest@2026` | Approver | Decides POs |
+| `lead1` | `PepTest@2026` | Creator + Approver | Can't approve own POs |
 
 > Render's free tier sleeps when idle — the first request can take 30–60 s.
 > Neon also suspends when idle; the first query after a pause is a bit slower.
