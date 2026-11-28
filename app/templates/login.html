@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Log in{% endblock %}
+{% block body %}
+<div class="card" style="max-width:380px;margin:60px auto">
+  <h1>Log in</h1>
+  <form id="f">
+    <label for="u">Username</label><input id="u" autocomplete="username" required>
+    <div style="height:10px"></div>
+    <label for="p">Password</label><input id="p" type="password" autocomplete="current-password" required>
+    <div id="msg" class="err" style="margin:10px 0"></div>
+    <button class="primary" type="submit" style="width:100%">Log in</button>
+  </form>
+</div>
+{% endblock %}
+{% block script %}
+<script>
+document.getElementById("f").onsubmit = async (e) => {
+  e.preventDefault();
+  const r = await api("POST", "/api/login", { username: u.value, password: p.value });
+  if (r.ok) location.href = "/pos"; else msg.textContent = errText(r);
+};
+</script>
+{% endblock %}

@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Error{% endblock %}
+{% block body %}
+<div class="card" style="max-width:520px;margin:60px auto">
+  <h1>{{ "Not found" if code == 404 else "Not allowed" if code == 403 else "Something went wrong" }}</h1>
+  <p>{{ message }}</p>
+  <a class="btn" href="/pos">Back to POs</a>
+</div>
+{% endblock %}

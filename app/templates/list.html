@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Purchase Orders{% endblock %}
+{% block body %}
+<div class="row" style="margin-bottom:12px">
+  <h1 style="margin:0">Purchase Orders</h1>
+  <a class="btn" id="newBtn" href="/pos/new" style="margin-left:auto;display:none">+ New PO</a>
+</div>
+<div id="sections"></div>
+{% endblock %}
+{% block script %}
+<script>
+(async () => {
+  const me = await loadMe();
+  if (me.is_creator) newBtn.style.display = "";
+  const r = await api("GET", "/api/pos");
+  const pos = r.data || [];
+  const groups = [];
+  if (me.is_approver) groups.push(["Waiting for your decision", pos.filter(p => p.status === "SUBMITTED" && !p.is_mine)]);
+  if (me.is_creator) groups.push(["My POs", pos.filter(p => p.is_mine)]);
+  if (me.is_approver) groups.push(["Decided (other creators)", pos.filter(p => !p.is_mine && p.status !== "SUBMITTED")]);
+  sections.innerHTML = groups.map(([title, list]) => `
+    <div class="card"><h2>${title} <span class="muted">(${list.length})</span></h2>
+    ${list.length ? `<table><tr><th>PO number</th><th>Date</th><th>Vendor</th><th class="right">Total</th><th>Creator</th><th>Status</th></tr>
+      ${list.map(p => `<tr style="cursor:pointer" onclick="location.href='/pos/${p.id}'">
+        <td><a href="/pos/${p.id}">${esc(p.po_number) || '<span class="muted">(no number)</span>'}</a></td>
+        <td>${esc(p.po_date_display)}</td><td>${esc(p.vendor_name)}</td>
+        <td class="right">${esc(p.document_total_display)}</td><td>${esc(p.creator)}</td>
+        <td><span class="pill ${p.status}">${p.status}</span></td></tr>`).join("")}</table>`
+      : '<p class="muted">Nothing here.</p>'}</div>`).join("");
+})();
+</script>
+{% endblock %}

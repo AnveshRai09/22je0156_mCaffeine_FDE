@@ -1,0 +1,223 @@
+{% extends "base.html" %}
+{% block title %}Purchase Order{% endblock %}
+{% block body %}
+<p><a href="/pos">← All POs</a></p>
+
+<div id="uploadCard" class="card" style="display:none">
+  <h1>New purchase order</h1>
+  <p class="muted">Upload the PO PDF (max 5 MB). Digital PDFs are read automatically; you review and fix before submitting.</p>
+  <form id="upForm" class="row">
+    <input type="file" id="file" accept="application/pdf,.pdf" required style="max-width:420px">
+    <button class="primary" type="submit" id="upBtn">Upload and read</button>
+    <span class="muted">or</span>
+    <button type="button" id="manualBtn">Enter by hand</button>
+  </form>
+  <div id="upMsg" class="err" style="margin-top:8px"></div>
+</div>
+
+<div id="poCard" style="display:none">
+  <div class="card">
+    <div class="row" style="margin-bottom:10px">
+      <h1 style="margin:0" id="poTitle">Purchase order</h1>
+      <span id="statusPill" class="pill"></span>
+      <span class="muted" id="meta"></span>
+      <span style="margin-left:auto" id="pdfLink"></span>
+    </div>
+    <div id="banners"></div>
+    <div class="grid">
+      <div data-f="po_number"><label>PO number</label><input name="po_number"></div>
+      <div data-f="po_date"><label>PO date (DD-MM-YYYY)</label><input name="po_date" placeholder="15-11-2026"></div>
+      <div data-f="vendor_name"><label>Vendor</label><input name="vendor_name"></div>
+      <div data-f="document_total" class="num"><label>PO total (₹, as printed)</label><input name="document_total"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row"><h2 style="margin:0">Line items</h2>
+      <span class="muted" id="calc" style="margin-left:auto"></span></div>
+    <table id="lines" style="margin-top:8px">
+      <thead><tr><th style="width:12%">SKU</th><th>Description</th><th style="width:10%" class="right">Qty</th>
+        <th style="width:14%" class="right">Unit price ₹</th><th style="width:15%" class="right">Line total ₹</th><th style="width:40px"></th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <div id="linesErr" class="err"></div>
+    <button type="button" id="addLine" style="margin-top:8px">+ Add line</button>
+  </div>
+
+  <div class="card row" id="actions"></div>
+
+  <div class="card">
+    <h2>Action history</h2>
+    <table id="hist"><thead><tr><th>When (server time)</th><th>Who</th><th>Action</th><th>Status</th><th>Remark</th></tr></thead><tbody></tbody></table>
+  </div>
+</div>
+{% endblock %}
+{% block script %}
+<script>
+const PO_ID = {{ po_id | tojson }};
+let me = null, po = null, editable = false;
+
+function fmtTime(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return d.toLocaleString("en-IN", { day:"2-digit", month:"2-digit", year:"numeric", hour:"2-digit", minute:"2-digit", second:"2-digit" });
+}
+function field(name) { return document.querySelector(`[name="${name}"]`); }
+
+function lineRow(li = {}) {
+  const tr = document.createElement("tr");
+  tr.innerHTML = `
+    <td><input data-k="sku" value="${esc(li.sku)}"></td>
+    <td><textarea data-k="description" rows="1">${esc(li.description)}</textarea></td>
+    <td class="num"><input data-k="quantity" value="${esc(li.quantity)}"></td>
+    <td class="num"><input data-k="unit_price" value="${esc(li.unit_price)}"></td>
+    <td class="num"><input data-k="line_total" value="${esc(li.line_total)}"></td>
+    <td><button type="button" class="del" title="Remove line">✕</button></td>`;
+  tr.querySelector(".del").onclick = () => tr.remove();
+  return tr;
+}
+
+function collect() {
+  const body = {};
+  ["po_number", "po_date", "vendor_name", "document_total"].forEach(n => body[n] = field(n).value);
+  body.line_items = [...document.querySelectorAll("#lines tbody tr")].map(tr => {
+    const o = {}; tr.querySelectorAll("[data-k]").forEach(i => o[i.dataset.k] = i.value); return o;
+  });
+  return body;
+}
+
+function clearErrors() {
+  document.querySelectorAll(".bad").forEach(e => e.classList.remove("bad"));
+  document.querySelectorAll(".fieldErr").forEach(e => e.remove());
+  linesErr.textContent = "";
+}
+
+function showChecks(checks) {
+  clearErrors();
+  if (!checks) return;
+  const errs = checks.errors || {};
+  for (const [k, msg] of Object.entries(errs)) {
+    let el;
+    const m = k.match(/^line_items\.(\d+)\.(\w+)$/);
+    if (m) {
+      const tr = document.querySelectorAll("#lines tbody tr")[+m[1]];
+      el = tr && tr.querySelector(`[data-k="${m[2]}"]`);
+      if (el) { el.classList.add("bad"); el.title = msg; }
+      linesErr.innerHTML += `<div>Line ${+m[1] + 1}: ${esc(msg)}</div>`;
+      continue;
+    }
+    const wrap = document.querySelector(`[data-f="${k}"]`);
+    if (wrap) {
+      wrap.querySelector("input").classList.add("bad");
+      const d = document.createElement("div"); d.className = "err fieldErr"; d.textContent = msg; wrap.appendChild(d);
+    } else linesErr.innerHTML += `<div>${esc(msg)}</div>`;
+  }
+  const n = Object.keys(errs).length;
+  let html = "";
+  if (n) html += `<div class="banner bad"><strong>${n} problem${n > 1 ? "s" : ""} found.</strong> Fix the highlighted fields before submitting.</div>`;
+  else html += `<div class="banner ok">All checks pass.</div>`;
+  (checks.notes || []).forEach(t => html += `<div class="banner warn">${esc(t)}</div>`);
+  document.getElementById("checkBanners").innerHTML = html;
+  calc.textContent = checks.calculated_total_paise != null ? `Lines add up to ${checks.calculated_total_display}` : "";
+}
+
+function render() {
+  uploadCard.style.display = "none"; poCard.style.display = "";
+  poTitle.textContent = po ? (po.po_number || "Purchase order (no number yet)") : "New purchase order (manual entry)";
+  statusPill.textContent = po ? po.status : "DRAFT"; statusPill.className = "pill " + (po ? po.status : "DRAFT");
+  meta.textContent = po ? `Created by ${po.creator}` : "";
+  pdfLink.innerHTML = po && po.has_pdf ? `<a class="btn" target="_blank" href="/api/pos/${po.id}/pdf">Open original PDF</a>` : "";
+
+  let b = "";
+  if (po) {
+    const label = { text_layer: "Read from the PDF's text layer", ocr: "Read with OCR", manual: "Entered by hand" }[po.extraction_method] || po.extraction_method;
+    b += `<div class="banner ${po.extraction_method === "manual" && po.has_pdf ? "warn" : "ok"}" style="background:#f2f4f7;color:#344054">
+            Extraction method: <strong>${esc(label)}</strong>${po.extraction_note ? " — " + esc(po.extraction_note) : ""}</div>`;
+    const lastReject = [...po.history].reverse().find(h => h.action === "REJECT");
+    if (po.status === "REJECTED" && lastReject) b += `<div class="banner bad"><strong>Rejected by ${esc(lastReject.by)}:</strong> ${esc(lastReject.remark)}</div>`;
+  }
+  banners.innerHTML = b + `<div id="checkBanners"></div>`;
+
+  editable = !po || po.can.edit;
+  ["po_number", "po_date", "vendor_name", "document_total"].forEach(n => field(n).value = "");
+  if (po) {
+    field("po_number").value = po.po_number || ""; field("po_date").value = po.po_date_display || "";
+    field("vendor_name").value = po.vendor_name || ""; field("document_total").value = po.document_total || "";
+  }
+  const tb = document.querySelector("#lines tbody"); tb.innerHTML = "";
+  (po ? po.line_items : []).forEach(li => tb.appendChild(lineRow(li)));
+  if (!po) tb.appendChild(lineRow());
+  document.querySelectorAll("#poCard input, #poCard textarea").forEach(i => i.disabled = !editable);
+  document.querySelectorAll(".del").forEach(x => x.style.display = editable ? "" : "none");
+  addLine.style.display = editable ? "" : "none";
+
+  let a = "";
+  if (editable) a += `<button id="saveBtn">Save draft</button><button class="primary" id="submitBtn">${po && po.status === "REJECTED" ? "Resubmit" : "Submit for approval"}</button>`;
+  if (po && po.can.decide) a += `<button class="approve" id="approveBtn">Approve</button>
+      <input id="reason" placeholder="Reason for rejection (required)" style="max-width:360px">
+      <button class="reject" id="rejectBtn">Reject</button>`;
+  if (po && !editable && !po.can.decide) {
+    a += `<span class="muted">${po.status === "APPROVED" ? "Approved — this PO is final." :
+          po.status === "SUBMITTED" ? (po.is_mine ? "Submitted — locked while it waits for an Approver (you can't approve your own PO)." : "Submitted.") : "Read only."}</span>`;
+  }
+  a += `<span id="actMsg" class="err"></span>`;
+  actions.innerHTML = a;
+  if (editable) { saveBtn.onclick = () => save(false); submitBtn.onclick = () => save(true); }
+  if (po && po.can.decide) { approveBtn.onclick = () => decide("approve"); rejectBtn.onclick = () => decide("reject"); }
+
+  const hb = document.querySelector("#hist tbody");
+  hb.innerHTML = po && po.history.length ? po.history.map(h => `<tr><td>${fmtTime(h.at)}</td><td>${esc(h.by)}</td><td>${h.action}</td>
+        <td>${h.from ? h.from + " → " : ""}${h.to}</td><td>${esc(h.remark)}</td></tr>`).join("")
+      : `<tr><td colspan="5" class="muted">No actions yet.</td></tr>`;
+  if (po) showChecks(po.checks);
+}
+
+async function save(thenSubmit) {
+  actMsg.textContent = "";
+  const r = po ? await api("PUT", `/api/pos/${po.id}`, collect()) : await api("POST", "/api/pos", collect());
+  if (!r.ok) { actMsg.textContent = errText(r); if (r.status === 409) field("po_number").classList.add("bad"); return; }
+  const created = !po; po = r.data.po;
+  if (created) history.replaceState(null, "", `/pos/${po.id}`);
+  render();
+  if (!thenSubmit) { actMsg.style.color = "var(--ok)"; actMsg.textContent = "Saved."; return; }
+  if (!r.data.checks.ok) { actMsg.textContent = "Not submitted: fix the highlighted fields first."; return; }
+  const s = await api("POST", `/api/pos/${po.id}/submit`);
+  if (!s.ok) { actMsg.textContent = errText(s); if (s.data && s.data.error && s.data.error.errors) showChecks({ errors: s.data.error.errors }); return; }
+  po = s.data; render();
+}
+
+async function decide(kind) {
+  actMsg.textContent = "";
+  const body = kind === "reject" ? { reason: reason.value } : undefined;
+  if (kind === "reject" && !reason.value.trim()) { actMsg.textContent = "Please give a reason for rejecting."; reason.classList.add("bad"); return; }
+  const r = await api("POST", `/api/pos/${po.id}/${kind}`, body);
+  if (!r.ok) { actMsg.textContent = errText(r); return; }
+  po = r.data; render();
+}
+
+addLine.onclick = () => document.querySelector("#lines tbody").appendChild(lineRow());
+manualBtn.onclick = () => { po = null; render(); };
+upForm.onsubmit = async (e) => {
+  e.preventDefault(); upMsg.textContent = "";
+  const f = file.files[0]; if (!f) return;
+  if (f.size > 5 * 1024 * 1024) { upMsg.textContent = "File is larger than 5 MB."; return; }
+  upBtn.disabled = true; upBtn.textContent = "Reading…";
+  const fd = new FormData(); fd.append("file", f);
+  const r = await api("POST", "/api/pos/upload", fd);
+  upBtn.disabled = false; upBtn.textContent = "Upload and read";
+  if (!r.ok) { upMsg.textContent = errText(r); return; }
+  location.href = `/pos/${r.data.po.id}`;
+};
+
+(async () => {
+  me = await loadMe();
+  if (PO_ID === null) {
+    if (!me.is_creator) { uploadCard.style.display = ""; upForm.innerHTML = '<p class="muted">Only Creators can raise POs.</p>'; return; }
+    uploadCard.style.display = ""; return;
+  }
+  const r = await api("GET", `/api/pos/${PO_ID}`);
+  if (!r.ok) { document.querySelector("main").innerHTML = `<div class="card"><h1>${r.status === 404 ? "Not found" : "Error"}</h1><p>${esc(errText(r))}</p><a class="btn" href="/pos">Back</a></div>`; return; }
+  po = r.data; render();
+})();
+</script>
+{% endblock %}
