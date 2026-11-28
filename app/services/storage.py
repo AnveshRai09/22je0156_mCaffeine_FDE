@@ -18,7 +18,7 @@ SIGNED_URL_SECONDS = 600
 def _cfg():
     url = os.getenv("SUPABASE_URL", "").rstrip("/")
     key = os.getenv("SUPABASE_SERVICE_KEY", "")
-    bucket = os.getenv("SUPABASE_BUCKET", "po-pdfs")
+    bucket = os.getenv("SUPABASE_BUCKET", "pep-purchase-order-pdfs")
     if not url or not key:
         log.error("Storage not configured: SUPABASE_URL / SUPABASE_SERVICE_KEY missing")
         raise HTTPException(status_code=503, detail="File storage is not available right now. Please try again later.")
