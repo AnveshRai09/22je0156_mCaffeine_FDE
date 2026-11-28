@@ -1,159 +1,145 @@
 # PEP Brands — PO Approval Tool
 
-**Admission number:** 22JE0156 · **Name:** Anvesh Rai
+**Admission number:** 22JE0156 · **Full name:** Anvesh Rai
 
-A small internal web app that replaces the inbox-and-spreadsheet Purchase Order process:
-login with roles, an approval workflow enforced by the server, an append-only action
-history, PDFs kept in object storage, and automatic reading of digital PO PDFs.
+A small internal web app that replaces the inbox-and-spreadsheet Purchase Order process: login with
+roles, an approval workflow enforced by the server, an append-only action history, original PDFs in
+object storage, and automatic reading of digital PO PDFs.
 
-## Live app and test logins
+---
 
-**URL:** https://two2je0156-mcaffeine-fde.onrender.com · **Health:** https://two2je0156-mcaffeine-fde.onrender.com/health · API docs: https://two2je0156-mcaffeine-fde.onrender.com/docs
+## 1. Live URL and test logins
 
-| Username | Password | Role | Why it exists |
+**Live URL:** https://two2je0156-mcaffeine-fde.onrender.com
+· Health: https://two2je0156-mcaffeine-fde.onrender.com/health · API docs: `/docs`
+
+| User | Password | Role | Why it exists |
 |---|---|---|---|
 | `creator1` | `PepTest@2026` | Creator | Raises POs |
-| `creator2` | `PepTest@2026` | Creator | Can't see creator1's POs |
+| `creator2` | `PepTest@2026` | Creator | Tests that creators can't see each other's POs |
 | `approver1` | `PepTest@2026` | Approver | Decides POs |
-| `lead1` | `PepTest@2026` | Creator + Approver | Can't approve own POs |
+| `lead1` | `PepTest@2026` | Creator + Approver | Tests that nobody can approve their own PO |
 
-> Render's free tier sleeps when idle — the first request can take 30–60 s.
-> Neon also suspends when idle; the first query after a pause is a bit slower.
+Render's free tier sleeps when idle, so the first request can take 30–60 s.
 
-## What works
+## 2. Which Part 1 levels work
 
-| Part | Status |
+| Level | Status |
 |---|---|
-| Core A — login (bcrypt), roles, status flow, approve/reject rules, action history | ✅ |
-| Core B — Render + Neon Postgres + Supabase Storage (private bucket, signed links), `/health`, friendly errors, logs, env-var secrets | ✅ |
-| Part 1 L1 — digital PDF → PO number, date, vendor, total, all checks, editable form, extraction method shown | ✅ |
-| Part 1 L2 — line items (SKU, description, qty, unit price, line total) in an editable table | ✅ |
-| OCR (optional) | ❌ not attempted — scans/garbled PDFs get a clear "enter by hand" message (see below) |
+| **L1** — digital PDF → PO number, date, vendor, PO total; all checks; editable form; extraction method saved and shown | ✅ Working |
+| **L2** — line items (SKU, description, qty, unit price, line total) in an editable table | ✅ Working |
+| Optional OCR challenge | ❌ Not attempted. Unreadable PDFs show "can't be read automatically" and go to manual entry |
 
-Tested with all four sample PDFs (`tests/samples/`):
-sample 1 → all fields + 5 lines (incl. the wrapped MC-027 description), checks pass ·
-sample 2 → PO total flagged (lines = ₹1,24,500, printed ₹1,42,500), submit blocked ·
-sample 3 → "PO number PO-2026-001 already exists" (any creator) ·
-sample 4 → "text layer is garbled… enter by hand", empty form, PDF still stored.
+No seeded sample data: POs are created by uploading PDFs or with **Enter by hand**. Results on the live
+site with the four samples:
 
-## Run locally
+| File | Result |
+|---|---|
+| `sample_1_digital.pdf` | All 4 header fields + 5 line items (wrapped MC-027 description joined), all checks pass |
+| `sample_2_mismatch.pdf` | `P.O. #`, `20.11.2026`, `INR` parsed; **PO total flagged**: lines = ₹1,24,500, printed ₹1,42,500; submit blocked |
+| `sample_3_resent.pdf` | **Rejected:** "PO number PO-2026-001 already exists" (any creator, any status); nothing stored |
+| `sample_4_garbled.pdf` | "Text layer is garbled… enter the details by hand"; empty form; PDF still stored |
+
+Checks run on the server on every save and again on submit: required fields, positive qty/price,
+qty × price = line total (±₹1), sum of lines = PO total (±₹1), "Line items not checked" when there are no
+lines, and duplicates via the DB unique constraint. Failed fields are highlighted.
+
+## 3. How to run locally
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env        # fill in DATABASE_URL, SUPABASE_*, SESSION_SECRET, SEED_PASSWORD
-uvicorn app.main:app --reload   # tables + the 4 test users are created on startup
-pytest -q                       # 16 tests: checks, parser on samples, every permission rule
+cp .env.example .env     # DATABASE_URL, SESSION_SECRET, SEED_PASSWORD, SUPABASE_URL, SUPABASE_SERVICE_KEY, SUPABASE_BUCKET
+uvicorn app.main:app --reload     # creates tables + the 4 test users on startup
+pytest -q                         # 16 tests: checks, parser on the 4 samples, every permission rule
 bash tests/live_check.sh <URL> <SEED_PASSWORD>   # 26 curl checks of every rule against a running app
 ```
-For a quick local run without Postgres, `DATABASE_URL=sqlite:///local.db` works (uploads need Supabase).
+Without Postgres, `DATABASE_URL=sqlite:///local.db` works for a quick run (uploads still need Supabase).
 
-## Architecture
+## 4. Architecture diagram and request journey
 
 ```mermaid
 flowchart LR
-  B[Browser<br/>Jinja pages + fetch] -- "cookie session" --> A[FastAPI on Render<br/>Docker, free tier]
-  A -- "auth deps: 401/403" --> W[workflow.py<br/>ownership + status rules]
-  A -- "pdfplumber" --> P[parser.py + checks.py]
+  B[Browser<br/>Jinja pages + fetch] -- "session cookie" --> A[FastAPI app<br/>Docker on Render]
+  A -- "401 / 403 checks" --> W[workflow.py<br/>ownership + status rules]
+  A -- "pdfplumber" --> P[parser.py → checks.py]
   A -- "REST, service key" --> S[(Supabase Storage<br/>private bucket)]
   W -- "SQLAlchemy" --> D[(Neon Postgres<br/>users · purchase_orders<br/>line_items · action_history)]
-  A -- "signed URL, 10 min" --> B
+  A -- "10-min signed URL" --> B
 ```
 
 **Request journey — creator clicks "Upload and read":**
+1. **Browser** checks the size (≤ 5 MB) and sends `POST /api/pos/upload` (multipart) with the session cookie.
+2. **Backend:** `current_user` loads the user from the signed cookie (no session → 401); `require_creator` checks the role (→ 403).
+3. **Validation:** > 5 MB → 413; file not starting with `%PDF` → 400.
+4. **Read:** `parser.read_po()` extracts the text layer, decides if it is readable, and parses the header and line items. If it isn't readable: empty fields, `extraction_method = manual`.
+5. **Duplicate pre-check:** an existing PO number → 409, nothing stored.
+6. **Storage:** PDF uploaded to the private bucket as `pos/<uuid>/<filename>`.
+7. **Database:** one transaction inserts the DRAFT PO + line items. `UNIQUE(po_number)` is the real guard against two uploads at the same moment; if the insert fails, the stored PDF is deleted.
+8. **Response:** the PO plus check results as JSON. The browser opens `/pos/<id>`, with failing fields highlighted for the creator to fix and submit.
 
-1. **Browser** checks size (≤ 5 MB) and sends `POST /api/pos/upload` (multipart) with the session cookie.
-2. **Backend auth**: `current_user` loads the user from the signed session cookie (no session → 401);
-   `require_creator` checks the role (approver-only → 403).
-3. **Validation**: rejects > 5 MB (413) or files not starting with `%PDF` (400).
-4. **Read**: `parser.read_po()` extracts the text layer, scores whether it's readable, and if so parses
-   header + line items. Unreadable → empty fields, `extraction_method = manual`.
-5. **Duplicate pre-check**: if the PO number already exists → 409, nothing stored.
-6. **Storage**: PDF uploaded to the private Supabase bucket under `pos/<uuid>/<filename>`.
-7. **Database**: one transaction inserts the DRAFT PO + line items. The `UNIQUE(po_number)` constraint is
-   the real duplicate guard (two uploads at once); if the insert fails the stored PDF is deleted.
-8. **Checks** run on the saved values and come back with the PO as JSON.
-9. **Browser** redirects to `/pos/<id>`: review form with failing fields highlighted; the
-   creator edits, saves and submits. Submit re-runs every check on the server.
+Every request is logged to stdout as `timestamp level logger: METHOD path -> status (ms) uid=…`, which
+shows in Render's log viewer. Unhandled errors log the traceback; users only see a friendly message. `/health`
+runs `SELECT 1` and returns 503 when the DB is unreachable. Render uses it as its health-check path.
 
-Every request is logged as `timestamp level logger: METHOD path -> status (ms) uid=…` to stdout,
-which is what Render's log viewer shows. Unhandled errors log a full traceback but the user only
-sees "Something went wrong on our side".
+## 5. Readable vs unreadable PDFs
 
-## Readable vs unreadable PDFs
+`app/services/parser.py` → `text_quality()` (l. 32) and `is_usable()` (l. 45). Having text is not enough
+(sample 4 has 328 characters, all garbage), so the tool checks that the text **makes sense**:
+- fewer than 30 characters → no text layer (scan or photo);
+- under 85 % normal characters (letters, digits, punctuation, ₹) → garbled (sample 4: 11 %; samples 1–3: 100 %);
+- fewer than 2 PO keywords (purchase, order, total, vendor, qty, date, PO…) → not readable as a PO;
+- under 50 % of words containing a vowel → random letter soup.
 
-`app/services/parser.py` → `text_quality()` / `is_usable()`. Having text isn't enough
-(sample 4 has 328 characters of text, all garbage), so the tool checks if the text *makes sense*:
+Any failure → the form stays empty and the user is told why. The form is never filled with garbage.
 
-- **< 30 characters** → no text layer (a scan or photo).
-- **< 85 % normal characters** (letters, digits, punctuation, ₹) → garbled. Sample 4 scores 11 %; samples 1–3 score 100 %.
-- **< 2 PO keywords** (purchase, order, total, vendor, qty, date, PO…) → not a PO / garbled.
-- **< 50 % of words contain a vowel** → random letter soup.
+**How I would add OCR:** when `is_usable()` fails, render each page to an image at 300 dpi, deskew and
+threshold it, and run Tesseract (`apt-get install tesseract-ocr` in the Dockerfile + `pytesseract`). The OCR
+text goes through the **same** `is_usable` → parser → `checks.py` path, with `extraction_method = "ocr"`.
+OCR mistakes (0↔O, 1↔l, dropped commas or decimal points) are caught by the existing maths checks
+(qty × price ≠ line total, lines ≠ total) and highlighted for the creator. The parser already accepts
+sample 4's labels ("Purchase Order No.", "Order Date", "Grand Total", `Sr.` column, `Rs.`).
 
-If any of these fail, the form is left empty, the user sees why, and enters it by hand. The form is never filled with garbage.
+## 6. 401 / 403 / 404 choices and where each check lives
 
-**How I'd add OCR:** when `is_usable()` fails, rasterise each page (pdf2image/pdfplumber at
-300 dpi), deskew/threshold it, run Tesseract (`pytesseract`, installed via `apt` in the
-Dockerfile), then send that text through the **same** `is_usable` → parser → `checks.py` path
-with `extraction_method = "ocr"`. OCR misreads (0↔O, 1↔l, dropped commas or decimal points)
-show up in the existing checks: qty × price ≠ line total, lines ≠ PO total, non-numeric amounts.
-Those fields get highlighted for the creator. The parser also accepts the sample-4 template
-labels ("Purchase Order No.", "Order Date", "Grand Total", an `Sr.` column, `Rs.`).
-
-## Permission rules: status codes and where they live
-
-| Rule | Code | Where |
+| Rule | Code | Where in the code |
 |---|---|---|
-| No valid login | **401** | `app/auth.py` `current_user` (l. 38) — a dependency on every API route |
-| Wrong role (creator approving, approver creating/editing) | **403** | `app/auth.py` `require_creator` (l. 46), `require_approver` (l. 52) |
-| Approving/rejecting your own PO (`lead1`) | **403** | `app/services/workflow.py` `decide()` (l. 177), and again in the SQL `WHERE creator_id != user` (l. 187) |
-| Opening/editing/submitting another creator's PO | **404** | `workflow.py` `get_visible_po()` / `_can_view()` (l. 44–54) |
+| No valid login | **401** | `app/auth.py` `current_user` (l. 38), a dependency of every API route |
+| Wrong role (creator approving; approver creating/editing) | **403** | `app/auth.py` `require_creator` (l. 46), `require_approver` (l. 52) |
+| Approving/rejecting a PO you created (e.g. `lead1`) | **403** | `app/services/workflow.py` `decide()` (l. 177), and again in the SQL `WHERE creator_id != user` (l. 187) |
+| Opening/editing/submitting another creator's PO | **404** | `workflow.py` `_can_view()` / `get_visible_po()` (l. 44–54) |
 | Editing a SUBMITTED/APPROVED PO | **409** | `workflow.py` `save_po()` (l. 98) |
-| Deciding a PO that isn't SUBMITTED, second approve | **409** | `workflow.py` `decide()` (l. 182) + atomic `UPDATE … WHERE status='SUBMITTED'` (l. 187–193) |
+| Deciding a non-SUBMITTED PO; second approve | **409** | `workflow.py` `decide()` (l. 182) + atomic `UPDATE … WHERE status='SUBMITTED'` (l. 187–193) |
 | Reject without a reason | **400** | `workflow.py` `decide()` (l. 180) |
-| Submit with failing checks | **422** | `workflow.py` `submit()` (l. 151), which re-runs `checks.py` on stored data |
-| Duplicate PO number | **409** | DB `UNIQUE(po_number)` (`app/models.py`), caught in `save_po()` (l. 115) |
+| Submit while checks fail | **422** | `workflow.py` `submit()` (l. 151), which re-runs `checks.py` on stored data |
+| Duplicate PO number | **409** | `UNIQUE(po_number)` in `app/models.py` (l. 42), caught in `save_po()` (l. 115) |
 
-**Why 404 and not 403 for other people's POs:** a 403 would confirm that PO id 17 exists and
-belongs to someone else, so a creator could probe ids. A 404 says nothing. Approvers can
-open other creators' POs once they are submitted (never their drafts). The duplicate message
-also only says the number exists, never whose PO it is.
+**Why 404 (not 403) for another creator's PO:** a 403 would confirm that the id exists and belongs to
+someone else, so a creator could probe ids. A 404 reveals nothing. Approvers can open other creators'
+POs once submitted, never their drafts. The duplicate message also never says whose PO it is.
 
-**Atomic transitions:** approve, reject and submit are a single conditional `UPDATE` (status
-in the `WHERE`); if `rowcount != 1` someone else got there first → 409. Two Approve clicks at
-once can't both succeed. The UI hides buttons for convenience only; `tests/test_workflow.py`
-calls the API directly to test every rule.
+**Atomic transitions:** submit, approve and reject are one conditional `UPDATE` with the expected status in the
+`WHERE`. If `rowcount != 1`, someone else got there first → 409, so two Approve clicks can't both succeed.
+**History:** one `action_history` row per SUBMIT / RESUBMIT / APPROVE / REJECT with user, from→to status,
+reason, and the database clock time. There are no update/delete routes; it is shown on the PO page. Hiding buttons
+in the UI is only for convenience. The rules are tested by calling the API directly (`tests/test_workflow.py`, `tests/live_check.sh`).
 
-**History** (`action_history` table): one row per SUBMIT, RESUBMIT, APPROVE and REJECT, with the user,
-the from→to status, the reason, and `created_at` from the database clock (server time). There is no
-update or delete route for it.
+## 7. Key decisions and libraries
 
-## Key decisions and libraries
+- **FastAPI** (Python 3.11): small and typed, with automatic `/docs`; Python has the best PDF tooling. **Jinja2 + plain JS** pages served by the same app (one deploy, no CORS); the pages call the same JSON API as curl.
+- **Neon Postgres** via **SQLAlchemy 2 + psycopg 3**. Tables are created on startup (`create_all`).
+- **bcrypt** (cost 12) for passwords; **Starlette SessionMiddleware** for a signed, httpOnly, 8 h cookie. Test users are created on startup with the password from the `SEED_PASSWORD` env var, so it's never in code.
+- **Money** as integer **paise** (`BigInteger`), parsed through `Decimal`, never float. `₹1,24,500.00`, `Rs. 124500`, `INR 1,24,500` and `124,500` all give `12450000`. **Dates** stored as ISO `DATE`, shown as DD-MM-YYYY; accepts `-` `/` `.` and `15 Nov 2026`, assuming day-month-year.
+- **pdfplumber** for the text layer, with a regex parser for label variants (`PO Number`, `P.O. #`, `Order No.`, `Purchase Order No.`) and wrapped descriptions.
+- **Supabase Storage**, private bucket over REST (`httpx`). PDFs open through 10-minute signed URLs issued after the same visibility check as the PO.
+- **Docker on Render** (free), with `/health` as Render's health-check path. Secrets only in Render env vars; `.env.example` holds the names.
+- **No starter template.** Built with Claude; the full transcript is in `/ai-session/`.
 
-- **FastAPI** (Python 3.11): small, typed, and gives `/docs` for free. Python has the best PDF libraries.
-- **Jinja2 + plain JS**, served by the same app: one deploy and no CORS. The pages call the same JSON API as curl does.
-- **SQLAlchemy 2 + psycopg 3** on **Neon Postgres**. Tables are created on startup (`create_all`); no migration tool, to save time.
-- **bcrypt** (direct, cost 12) for passwords. **Starlette SessionMiddleware** for a signed, httpOnly, 8 h cookie.
-- **Money** stored as integer **paise** (`BigInteger`); parsing goes through `Decimal`, never float.
-  `₹1,24,500.00`, `Rs. 124500`, `INR 1,24,500` and `124,500` all become `12450000`. Tolerance is ₹1.
-- **Dates** stored as `DATE` (ISO) and shown as DD-MM-YYYY. Accepts `-` `/` `.` separators, `15 Nov 2026`, assumes day-month-year.
-- **pdfplumber** for the text layer; regex parser for label variants (`PO Number`, `P.O. #`, `Order No.`, `Purchase Order No.`) and wrapped descriptions.
-- **Supabase Storage** private bucket over REST (`httpx`), served through 10-minute signed URLs minted after the same visibility check as the PO.
-- **Docker on Render**, so Tesseract can be added later with one `apt-get` line.
-- No starter template was used. Built with Claude (transcript in `/ai-session/`).
+## 8. Known limitations and next steps
 
-## Known limitations / next steps
-
-- No OCR yet. Scans and garbled PDFs are manual entry (plan above).
-- The parser is regex/line-based. It handles the sample layouts and common label variants, but a very different table layout (multi-line rows with numbers on the second line, multi-page tables) may need fixing by hand.
-- Seeded users only, with no user management or password reset. There's no rate limiting on login.
-- No CSRF token: session cookie is `SameSite=Lax` and all writes are JSON/fetch. I'd add CSRF tokens for production.
-- `create_all` instead of real migrations; I'd move to Alembic.
-- Free tiers: Render sleeps, Neon suspends, and Supabase pauses after about a week idle (Dashboard → project → **Restore**).
-
-## Interview scenario: "Approve is failing and 12 POs are due by noon"
-
-1. Open `/health`. A 503 with `db: unreachable` means it's the database (Neon suspended or the connection string changed). A 503 with `not configured` means `DATABASE_URL` is missing.
-2. Check Render → Logs and filter for `approve` around the reported time. Every request is logged with status and uid; a 409 means it was already decided, a 403 means the user isn't an approver or is the PO's creator, and a 500 shows the traceback.
-3. Reproduce as `approver1` with curl: `POST /api/pos/<id>/approve`.
-4. Check config: Render env vars (`SESSION_SECRET` changed → everyone logged out), recent deploys (roll back in Render), Neon and Supabase status.
+- **No OCR** yet: scans and garbled PDFs are manual entry (plan in section 5).
+- The parser is regex/line based. It handles the sample layouts and common label variants; very different tables (numbers on a second line, multi-page tables) may need manual correction.
+- Users are seeded only. Next: admin-managed roles (RBAC table), deactivate instead of delete, company SSO, and amount-based approval limits.
+- No login rate limiting or CSRF tokens (cookie is `SameSite=Lax`, writes are JSON fetches). I'd add both for production.
+- `create_all` instead of migrations; next step is Alembic.
+- Free tiers: Render sleeps, Neon suspends when idle, Supabase pauses after about a week idle (Dashboard → project → **Restore**).
