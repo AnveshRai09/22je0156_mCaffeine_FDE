@@ -2,13 +2,15 @@
 The HTML pages call these same routes, so the UI has no extra powers."""
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.auth import authenticate, current_user, require_approver, require_creator
 from app.db import get_db
 from app.models import User
+from app.services import parser, storage
 from app.services import workflow as wf
 
 log = logging.getLogger("po-tool.api")
@@ -61,6 +63,55 @@ def list_pos(user: User = Depends(current_user), db: Session = Depends(get_db)):
 def create_po(payload: dict, user: User = Depends(require_creator), db: Session = Depends(get_db)):
     po, checks = wf.save_po(db, user, payload)
     return {"po": wf.po_to_dict(po, user), "checks": checks}
+
+
+MAX_PDF_BYTES = 5 * 1024 * 1024
+
+
+@router.post("/pos/upload", status_code=201)
+async def upload_po(file: UploadFile = File(...), user: User = Depends(require_creator),
+                    db: Session = Depends(get_db)):
+    """Upload a PO PDF -> store it -> read it -> create a DRAFT for review."""
+    data = await file.read(MAX_PDF_BYTES + 1)
+    if len(data) > MAX_PDF_BYTES:
+        raise HTTPException(status_code=413, detail="The PDF is larger than 5 MB.")
+    if not data.startswith(b"%PDF"):
+        raise HTTPException(status_code=400, detail="That file isn't a PDF.")
+
+    result = parser.read_po(data)
+    fields = result["fields"] or {}
+    payload = {
+        "po_number": fields.get("po_number"),
+        "po_date": fields.get("po_date"),
+        "vendor_name": fields.get("vendor_name"),
+        "document_total": fields.get("document_total"),
+        "line_items": fields.get("line_items") or [],
+    }
+    # Duplicate check before storing anything (the DB constraint is still the real guard).
+    if payload["po_number"] and wf.po_number_exists(db, payload["po_number"]):
+        raise HTTPException(status_code=409, detail=f"PO number {payload['po_number'].upper()} already exists.")
+
+    key = storage.make_key(file.filename)
+    storage.upload_pdf(key, data)
+    try:
+        po, checks = wf.save_po(db, user, payload, extraction={
+            "method": result["method"], "note": result["note"],
+            "pdf_key": key, "pdf_filename": file.filename,
+        })
+    except HTTPException:
+        storage.delete_pdf(key)  # don't leave an orphan file if the DB refused it
+        raise
+    log.info("Upload by %s: %s -> PO %s via %s", user.username, file.filename, po.id, result["method"])
+    return {"po": wf.po_to_dict(po, user), "checks": checks, "extraction": {
+        "method": result["method"], "note": result["note"], "quality": result["quality"]}}
+
+
+@router.get("/pos/{po_id}/pdf")
+def open_pdf(po_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    po = wf.get_visible_po(db, user, po_id)  # same visibility rule as the PO itself
+    if not po.pdf_key:
+        raise HTTPException(status_code=404, detail="This PO has no PDF attached.")
+    return RedirectResponse(storage.signed_url(po.pdf_key), status_code=302)
 
 
 @router.get("/pos/{po_id}")

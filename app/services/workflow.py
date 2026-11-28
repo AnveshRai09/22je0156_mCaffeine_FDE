@@ -71,6 +71,10 @@ def list_pos(db: Session, user: User) -> list[PurchaseOrder]:
     )
 
 
+def po_number_exists(db: Session, number: str) -> bool:
+    return db.query(PurchaseOrder.id).filter(PurchaseOrder.po_number == number.strip().upper()).first() is not None
+
+
 # ---------- create / edit ----------
 
 def _apply(po: PurchaseOrder, data: dict) -> None:
