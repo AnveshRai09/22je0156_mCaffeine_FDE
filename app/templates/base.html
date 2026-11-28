@@ -5,16 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}PO Tool{% endblock %} · PEP Brands</title>
 <style>
-  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2330; --muted:#667085; --line:#e4e7ec;
-          --brand:#5b3a29; --ok:#127a3e; --okbg:#e7f6ec; --bad:#b42318; --badbg:#fdecea;
+  :root { --bg:#f4f6fb; --card:#fff; --ink:#101828; --muted:#667085; --line:#e4e7ec;
+          --brand:#3730a3; --brand2:#6366f1; --ok:#127a3e; --okbg:#e7f6ec; --bad:#b42318; --badbg:#fdecea;
           --warn:#93600b; --warnbg:#fff6e0; --blue:#1d4ed8; }
   * { box-sizing: border-box; }
   body { margin:0; font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--ink); }
-  header { background:var(--brand); color:#fff; padding:10px 20px; display:flex; align-items:center; gap:16px; }
+  header { background:linear-gradient(90deg,var(--brand),var(--brand2)); box-shadow:0 1px 3px rgba(16,24,40,.15); color:#fff; padding:10px 20px; display:flex; align-items:center; gap:16px; }
   header a { color:#fff; text-decoration:none; }
   header .who { margin-left:auto; font-size:13px; opacity:.9; }
   main { max-width:1100px; margin:20px auto; padding:0 16px; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px 18px; margin-bottom:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; box-shadow:0 1px 2px rgba(16,24,40,.05); padding:16px 18px; margin-bottom:16px; }
   h1 { font-size:20px; margin:0 0 12px; } h2 { font-size:15px; margin:0 0 10px; }
   table { width:100%; border-collapse:collapse; }
   th, td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
@@ -27,6 +27,14 @@
   .grid { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; }
   button, .btn { font:inherit; padding:7px 14px; border-radius:6px; border:1px solid #cfd4dc; background:#fff; cursor:pointer; text-decoration:none; color:var(--ink); display:inline-block; }
   button.primary { background:var(--brand); color:#fff; border-color:var(--brand); }
+  button.primary:hover { background:var(--brand-dark); }
+  a { color:var(--brand); }
+  input:focus, textarea:focus { outline:none; border-color:var(--brand); box-shadow:0 0 0 3px #1e4fa326; }
+  th { background:#f4f7fc; }
+  button.primary:hover { background:var(--brand2); border-color:var(--brand2); }
+  button:hover { filter:brightness(.97); }
+  input:focus, textarea:focus { outline:2px solid #c7d2fe; border-color:var(--brand2); }
+  a { color:var(--brand); }
   button.approve { background:var(--ok); color:#fff; border-color:var(--ok); }
   button.reject { background:var(--bad); color:#fff; border-color:var(--bad); }
   button:disabled { opacity:.5; cursor:not-allowed; }
